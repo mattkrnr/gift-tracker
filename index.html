@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gifts">
+<meta name="theme-color" content="#fbf7f2">
+<title>Gifts</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --bg:#fbf7f2; --card:#fff; --ink:#1f1d1a; --muted:#7a746b; --line:#ebe4da; --accent:#a8323a; --accent-soft:#f6e3e4; --green:#2f6b4f; --green-soft:#e2efe8; --amber:#9a6a12; --amber-soft:#f7ecd6; --blue:#2c5d8f; --blue-soft:#e1ebf5; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:calc(16px + env(safe-area-inset-top)) 16px 96px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; gap:8px; }
+  h1 { font-size:26px; margin:0; letter-spacing:-.02em; }
+  h2 { font-size:15px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:22px 0 8px; }
+  a { color:var(--accent); }
+  .muted { color:var(--muted); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+  input, select, textarea { width:100%; font:inherit; color:inherit; background:#fff; border:1px solid var(--line); border-radius:10px; padding:9px 11px; }
+  textarea { min-height:70px; resize:vertical; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  button { font:inherit; border:0; border-radius:10px; padding:9px 14px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); padding:6px 8px; }
+  button.soft { background:var(--accent-soft); color:var(--accent); }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row > * { flex:1; }
+  .hidden { display:none !important; }
+  .filters { display:flex; gap:8px; }
+  .filters select { width:auto; padding:6px 10px; font-size:14px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 4px; text-align:center; }
+  .stat b { display:block; font-size:20px; }
+  .stat span { font-size:12px; color:var(--muted); }
+  .spend { margin-top:10px; font-size:14px; color:var(--muted); }
+  .bar { height:6px; background:var(--line); border-radius:999px; overflow:hidden; margin-top:6px; }
+  .bar > i { display:block; height:100%; background:var(--green); }
+  .bar.over > i { background:var(--accent); }
+  .person-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .person-head b { font-size:18px; }
+  .gift { display:flex; gap:10px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--line); }
+  .gift:first-of-type { border-top:0; }
+  .gift .main { flex:1; min-width:0; cursor:pointer; }
+  .gift .title { font-weight:600; }
+  .gift .meta { font-size:13px; color:var(--muted); }
+  .gift .links { font-size:13px; margin-top:2px; display:flex; gap:12px; flex-wrap:wrap; }
+  .chip { display:inline-block; border-radius:999px; padding:2px 10px; font-size:12px; font-weight:600; white-space:nowrap; border:0; cursor:pointer; }
+  .s-idea { background:#eee; color:#555; }
+  .s-ordered { background:var(--amber-soft); color:var(--amber); }
+  .s-shipped { background:var(--blue-soft); color:var(--blue); }
+  .s-delivered { background:var(--green-soft); color:var(--green); }
+  .s-wrapped { background:var(--accent-soft); color:var(--accent); }
+  .s-given { background:#ece8f6; color:#5b4a8f; }
+  .fab { position:fixed; right:20px; bottom:calc(20px + env(safe-area-inset-bottom)); border-radius:999px; padding:14px 20px; box-shadow:0 4px 14px rgba(0,0,0,.18); font-weight:600; }
+  .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:flex-end; justify-content:center; z-index:10; }
+  .sheet { background:var(--bg); width:100%; max-width:680px; max-height:92vh; overflow:auto; border-radius:18px 18px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); }
+  .sheet h3 { margin:0 0 4px; }
+  .toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 16px; border-radius:999px; font-size:14px; z-index:20; }
+  .empty { text-align:center; padding:28px 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><a id="home-link" href="/" class="hidden" style="color:inherit; text-decoration:none; margin-right:6px" aria-label="All apps">←</a>🎁 Gifts</h1>
+    <button id="signout" class="ghost hidden">Sign out</button>
+  </header>
+
+  <section id="auth" class="card hidden">
+    <p style="margin-top:0">Private gift tracker. Sign in with your Google account.</p>
+    <button id="google" style="width:100%">Continue with Google</button>
+    <p id="auth-msg" class="muted"></p>
+  </section>
+
+  <section id="denied" class="card hidden">
+    <p style="margin-top:0"><b>This app is private.</b> This account doesn't have access.</p>
+    <button id="signout2" class="soft">Sign out</button>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="filters" style="margin-bottom:12px">
+      <select id="f-year"></select>
+      <select id="f-occasion"></select>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><b id="n-idea">0</b><span>ideas</span></div>
+      <div class="stat"><b id="n-coming">0</b><span>on the way</span></div>
+      <div class="stat"><b id="n-here">0</b><span>here, unwrapped</span></div>
+      <div class="stat"><b id="n-ready">0</b><span>wrapped/given</span></div>
+    </div>
+    <div class="spend" id="spend"></div>
+
+    <div id="arriving-wrap" class="hidden">
+      <h2>On the way</h2>
+      <div class="card" id="arriving"></div>
+    </div>
+
+    <h2>People</h2>
+    <div id="people"></div>
+    <button id="add-person" class="soft" style="width:100%">+ Add person</button>
+  </section>
+</main>
+
+<button id="fab" class="fab hidden">+ Gift</button>
+<div id="sheet-root"></div>
+
+<script>
+const SUPABASE_URL = 'https://lvaxrikegqknfkzrvmbr.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_A_Mn1IHTHj8uV_e2ut0LXw_wGg8qfsA';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+if (new URLSearchParams(location.search).get('from') === 'home') document.getElementById('home-link').classList.remove('hidden');
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => n == null || n === '' ? '' : '$' + Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const toast = msg => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2200); };
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+const STATUSES = ['idea','ordered','shipped','delivered','wrapped','given'];
+const STATUS_LABEL = { idea:'Idea', ordered:'Ordered', shipped:'Shipped', delivered:'Delivered', wrapped:'Wrapped', given:'Given' };
+const OCCASIONS = ['Christmas','Boxing Day','Birthday','Anniversary','Other'];
+const CARRIERS = { ups:'UPS', usps:'USPS', fedex:'FedEx', amazon:'Amazon', dhl:'DHL', other:'Other' };
+
+// ───────── Tracking helpers ─────────
+function guessCarrier(num) {
+  const n = (num || '').replace(/\s+/g, '').toUpperCase();
+  if (!n) return '';
+  if (/^1Z[0-9A-Z]{16}$/.test(n)) return 'ups';
+  if (/^TBA\d+/.test(n)) return 'amazon';
+  if (/^(94|93|92|95)\d{20,24}$/.test(n) || /^[A-Z]{2}\d{9}US$/.test(n)) return 'usps';
+  if (/^\d{12}$/.test(n) || /^\d{15}$/.test(n)) return 'fedex';
+  if (/^\d{10}$/.test(n)) return 'dhl';
+  return '';
+}
+function trackingLink(g) {
+  if (g.tracking_url) return g.tracking_url;
+  const n = encodeURIComponent((g.tracking_number || '').replace(/\s+/g, ''));
+  if (!n) return '';
+  switch (g.carrier) {
+    case 'ups': return `https://www.ups.com/track?tracknum=${n}`;
+    case 'usps': return `https://tools.usps.com/go/TrackConfirmAction?tLabels=${n}`;
+    case 'fedex': return `https://www.fedex.com/fedextrack/?trknbr=${n}`;
+    case 'dhl': return `https://www.dhl.com/us-en/home/tracking/tracking-express.html?submit=1&tracking-id=${n}`;
+    default: return '';   // Amazon (TBA…) has no public link by number: use the order link
+  }
+}
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : (u ? 'https://' + u : '');
+
+// ───────── Auth ─────────
+$('google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href.split('#')[0] } });
+$('signout').onclick = $('signout2').onclick = () => sb.auth.signOut();
+
+let started = false;
+sb.auth.onAuthStateChange((_e, session) => {
+  if (!session) { started = false; show('auth'); return; }
+  setTimeout(async () => {
+    const { data: ok } = await sb.rpc('matt_am_i_allowed');
+    if (!ok) return show('denied');
+    show('app'); if (!started) { started = true; init(); }
+  }, 0);
+});
+function show(which) {
+  ['auth','denied','app'].forEach(s => $(s).classList.toggle('hidden', s !== which));
+  $('signout').classList.toggle('hidden', which !== 'app');
+  $('fab').classList.toggle('hidden', which !== 'app');
+}
+sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); });
+
+// ───────── Data ─────────
+let people = [], gifts = [];
+const year = () => +$('f-year').value;
+const occ = () => $('f-occasion').value;
+
+async function load() {
+  const [p, g] = await Promise.all([
+    sb.from('gift_recipients').select('*').eq('archived', false).order('name'),
+    sb.from('gifts').select('*').order('created_at'),
+  ]);
+  if (p.error || g.error) return toast((p.error || g.error).message);
+  people = p.data; gifts = g.data;
+  fillFilters(); render();
+}
+
+function fillFilters() {
+  const now = new Date().getFullYear();
+  const years = [...new Set([now, now + 1, ...gifts.map(g => g.year)])].sort((a, b) => b - a);
+  const y = +store.get('gifts-year', now);
+  $('f-year').innerHTML = years.map(v => `<option ${v === y ? 'selected' : ''}>${v}</option>`).join('');
+  const occs = [...new Set([...OCCASIONS, ...gifts.map(g => g.occasion)])];
+  const o = store.get('gifts-occasion', 'all');
+  $('f-occasion').innerHTML = `<option value="all">All occasions</option>` + occs.map(v => `<option ${v === o ? 'selected' : ''}>${esc(v)}</option>`).join('');
+}
+$('f-year').onchange = () => { store.set('gifts-year', $('f-year').value); render(); };
+$('f-occasion').onchange = () => { store.set('gifts-occasion', $('f-occasion').value); render(); };
+
+function visibleGifts() { return gifts.filter(g => g.year === year() && (occ() === 'all' || g.occasion === occ())); }
+
+function giftRow(g, showPerson) {
+  const link = trackingLink(g);
+  const person = showPerson ? (people.find(p => p.id === g.recipient_id)?.name || '') : '';
+  const bits = [person && `for ${esc(person)}`, occ() === 'all' && g.occasion, money(g.price), g.store && esc(g.store),
+    g.expected_date && ['ordered','shipped'].includes(g.status) && `arrives ${new Date(g.expected_date + 'T12:00').toLocaleDateString(undefined, { month:'short', day:'numeric' })}`].filter(Boolean);
+  return `<div class="gift">
+    <div class="main" data-edit="${g.id}">
+      <div class="title">${esc(g.title)}</div>
+      ${bits.length ? `<div class="meta">${bits.join(' · ')}</div>` : ''}
+      <div class="links">
+        ${g.order_url ? `<a href="${esc(safeUrl(g.order_url))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Order ↗</a>` : ''}
+        ${link ? `<a href="${esc(safeUrl(link))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Track${g.carrier ? ' (' + CARRIERS[g.carrier] + ')' : ''} ↗</a>` : (g.tracking_number ? `<span class="muted">#${esc(g.tracking_number)}</span>` : '')}
+      </div>
+    </div>
+    <button class="chip s-${g.status}" data-next="${g.id}" title="Tap to move to the next status">${STATUS_LABEL[g.status]}</button>
+  </div>`;
+}
+
+function render() {
+  const vis = visibleGifts();
+  const count = s => vis.filter(g => s.includes(g.status)).length;
+  $('n-idea').textContent = count(['idea']);
+  $('n-coming').textContent = count(['ordered','shipped']);
+  $('n-here').textContent = count(['delivered']);
+  $('n-ready').textContent = count(['wrapped','given']);
+  const spent = vis.filter(g => g.status !== 'idea').reduce((s, g) => s + (+g.price || 0), 0);
+  const budget = people.reduce((s, p) => s + (+p.budget || 0), 0);
+  $('spend').innerHTML = `Spent <b>${money(spent) || '$0'}</b>${budget && occ() === 'all' ? ` of ${money(budget)} total budget` : ''}`;
+
+  const coming = vis.filter(g => ['ordered','shipped'].includes(g.status))
+    .sort((a, b) => (a.expected_date || '9999').localeCompare(b.expected_date || '9999'));
+  $('arriving-wrap').classList.toggle('hidden', !coming.length);
+  $('arriving').innerHTML = coming.map(g => giftRow(g, true)).join('');
+
+  if (!people.length) {
+    $('people').innerHTML = `<div class="card empty"><p><b>Start with the people you're buying for.</b></p><p class="muted">Then add ideas, and once you buy, paste the order link and tracking number.</p></div>`;
+  } else {
+    $('people').innerHTML = people.map(p => {
+      const mine = vis.filter(g => g.recipient_id === p.id).sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status));
+      const pSpent = mine.filter(g => g.status !== 'idea').reduce((s, g) => s + (+g.price || 0), 0);
+      const pct = p.budget ? Math.min(100, pSpent / p.budget * 100) : 0;
+      const done = mine.length && mine.every(g => ['wrapped','given'].includes(g.status));
+      return `<div class="card">
+        <div class="person-head">
+          <b>${esc(p.name)} ${done ? '✅' : ''}</b>
+          <span class="muted">${money(pSpent) || '$0'}${p.budget ? ' / ' + money(p.budget) : ''}
+            <button class="ghost" data-person="${p.id}">Edit</button></span>
+        </div>
+        ${p.budget ? `<div class="bar ${pSpent > p.budget ? 'over' : ''}"><i style="width:${pct}%"></i></div>` : ''}
+        ${p.notes ? `<div class="muted" style="margin-top:6px">${esc(p.notes)}</div>` : ''}
+        <div style="margin-top:6px">${mine.map(g => giftRow(g, false)).join('') || `<p class="muted" style="margin:8px 0 0">Nothing yet for ${occ() === 'all' ? year() : esc(occ())}.</p>`}</div>
+        <button class="ghost" data-add-for="${p.id}">+ Add gift for ${esc(p.name)}</button>
+      </div>`;
+    }).join('');
+  }
+  document.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => giftSheet(gifts.find(g => g.id === el.dataset.edit)));
+  document.querySelectorAll('[data-next]').forEach(el => el.onclick = () => advance(el.dataset.next));
+  document.querySelectorAll('[data-person]').forEach(el => el.onclick = () => personSheet(people.find(p => p.id === el.dataset.person)));
+  document.querySelectorAll('[data-add-for]').forEach(el => el.onclick = () => giftSheet(null, el.dataset.addFor));
+}
+
+async function advance(id) {
+  const g = gifts.find(x => x.id === id);
+  const next = STATUSES[Math.min(STATUSES.indexOf(g.status) + 1, STATUSES.length - 1)];
+  if (next === g.status) return;
+  const { error } = await sb.from('gifts').update({ status: next }).eq('id', id);
+  if (error) return toast(error.message);
+  g.status = next; render(); toast(`${g.title}: ${STATUS_LABEL[next]}`);
+}
+
+// ───────── Sheets ─────────
+function openSheet(html) {
+  $('sheet-root').innerHTML = `<div class="sheet-bg"><div class="sheet">${html}</div></div>`;
+  const bg = $('sheet-root').firstChild;
+  bg.onclick = e => { if (e.target === bg) closeSheet(); };
+  return bg;
+}
+const closeSheet = () => $('sheet-root').innerHTML = '';
+
+function personSheet(p) {
+  openSheet(`<h3>${p ? 'Edit person' : 'Add person'}</h3>
+    <label>Name</label><input id="p-name" value="${esc(p?.name)}" placeholder="Mom, Sam, my niece…">
+    <label>Budget (optional)</label><input id="p-budget" type="number" inputmode="decimal" step="0.01" value="${esc(p?.budget)}">
+    <label>Notes (sizes, likes, already has…)</label><textarea id="p-notes">${esc(p?.notes)}</textarea>
+    <div class="row" style="margin-top:14px">
+      ${p ? `<button class="ghost" id="p-archive" style="flex:0 0 auto">Remove</button>` : ''}
+      <span></span><button class="ghost" id="p-cancel" style="flex:0 0 auto">Cancel</button>
+      <button id="p-save" style="flex:0 0 auto">Save</button>
+    </div>`);
+  $('p-cancel').onclick = closeSheet;
+  $('p-name').focus();
+  $('p-save').onclick = async () => {
+    const row = { name: $('p-name').value.trim(), budget: $('p-budget').value === '' ? null : +$('p-budget').value, notes: $('p-notes').value.trim() || null };
+    if (!row.name) return toast('Add a name');
+    const { error } = p ? await sb.from('gift_recipients').update(row).eq('id', p.id) : await sb.from('gift_recipients').insert(row);
+    if (error) return toast(error.message);
+    closeSheet(); load();
+  };
+  if (p) $('p-archive').onclick = async () => {
+    if (!confirm(`Remove ${p.name}? Their gifts stay saved but hidden.`)) return;
+    const { error } = await sb.from('gift_recipients').update({ archived: true }).eq('id', p.id);
+    if (error) return toast(error.message);
+    closeSheet(); load();
+  };
+}
+$('add-person').onclick = () => personSheet(null);
+
+function giftSheet(g, recipientId) {
+  if (!people.length) return personSheet(null);
+  const rid = g?.recipient_id || recipientId || people[0].id;
+  const o = g?.occasion || (occ() !== 'all' ? occ() : 'Christmas');
+  const occs = [...new Set([...OCCASIONS, o])];
+  openSheet(`<h3>${g ? 'Edit gift' : 'Add gift'}</h3>
+    <div class="row">
+      <div><label>For</label><select id="g-person">${people.map(p => `<option value="${p.id}" ${p.id === rid ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label>Occasion</label><select id="g-occ">${occs.map(v => `<option ${v === o ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      <div style="flex:0 0 84px"><label>Year</label><input id="g-year" type="number" value="${g?.year || year()}"></div>
+    </div>
+    <label>Gift</label><input id="g-title" value="${esc(g?.title)}" placeholder="What is it?">
+    <label>Status</label><select id="g-status">${STATUSES.map(s => `<option value="${s}" ${s === (g?.status || 'idea') ? 'selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select>
+    <div class="row">
+      <div><label>Price</label><input id="g-price" type="number" inputmode="decimal" step="0.01" value="${esc(g?.price)}"></div>
+      <div><label>Store</label><input id="g-store" value="${esc(g?.store)}" placeholder="Amazon, Etsy…"></div>
+    </div>
+    <label>Order / product link</label><input id="g-order" type="url" value="${esc(g?.order_url)}" placeholder="Paste the link to your order">
+    <div class="row">
+      <div><label>Tracking number</label><input id="g-num" value="${esc(g?.tracking_number)}" placeholder="1Z…, 9400…, TBA…"></div>
+      <div style="flex:0 0 120px"><label>Carrier</label><select id="g-carrier"><option value="">—</option>${Object.entries(CARRIERS).map(([k, v]) => `<option value="${k}" ${k === g?.carrier ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    </div>
+    <label>Tracking link (optional — built from the number for UPS, USPS, FedEx, DHL)</label><input id="g-track" type="url" value="${esc(g?.tracking_url)}">
+    <label>Expected delivery</label><input id="g-date" type="date" value="${esc(g?.expected_date)}">
+    <label>Notes</label><textarea id="g-notes">${esc(g?.notes)}</textarea>
+    <div class="row" style="margin-top:14px">
+      ${g ? `<button class="ghost" id="g-del" style="flex:0 0 auto">Delete</button>` : ''}
+      <span></span><button class="ghost" id="g-cancel" style="flex:0 0 auto">Cancel</button>
+      <button id="g-save" style="flex:0 0 auto">Save</button>
+    </div>`);
+  $('g-cancel').onclick = closeSheet;
+  if (!g) $('g-title').focus();
+  // Pick the carrier from the tracking number, and bump status to Ordered when an order link goes in
+  $('g-num').oninput = () => { const c = guessCarrier($('g-num').value); if (c && !$('g-carrier').value) $('g-carrier').value = c; };
+  $('g-order').oninput = () => { if ($('g-order').value && $('g-status').value === 'idea') $('g-status').value = 'ordered'; };
+  $('g-num').addEventListener('change', () => { if ($('g-num').value && ['idea','ordered'].includes($('g-status').value)) $('g-status').value = 'shipped'; });
+
+  $('g-save').onclick = async () => {
+    const v = id => $(id).value.trim();
+    const row = {
+      recipient_id: v('g-person'), occasion: v('g-occ'), year: +v('g-year') || year(), title: v('g-title'), status: v('g-status'),
+      price: v('g-price') === '' ? null : +v('g-price'), store: v('g-store') || null, order_url: v('g-order') || null,
+      tracking_number: v('g-num') || null, carrier: v('g-carrier') || null, tracking_url: v('g-track') || null,
+      expected_date: v('g-date') || null, notes: v('g-notes') || null,
+    };
+    if (!row.title) return toast('Name the gift');
+    $('g-save').disabled = true;
+    const { error } = g ? await sb.from('gifts').update(row).eq('id', g.id) : await sb.from('gifts').insert(row);
+    $('g-save').disabled = false;
+    if (error) return toast(error.message);
+    closeSheet(); toast('Saved'); load();
+  };
+  if (g) $('g-del').onclick = async () => {
+    if (!confirm(`Delete "${g.title}"?`)) return;
+    const { error } = await sb.from('gifts').delete().eq('id', g.id);
+    if (error) return toast(error.message);
+    closeSheet(); load();
+  };
+}
+$('fab').onclick = () => giftSheet(null);
+
+function init() { load(); }
+</script>
+</body>
+</html>
