@@ -95,7 +95,7 @@
     <div class="spend" id="spend"></div>
 
     <div id="arriving-wrap" class="hidden">
-      <h2>On the way</h2>
+      <div style="display:flex; justify-content:space-between; align-items:baseline"><h2>On the way</h2><button id="refresh" class="ghost" style="font-size:14px">↻ Check tracking</button></div>
       <div class="card" id="arriving"></div>
     </div>
 
@@ -124,6 +124,10 @@ const STATUSES = ['idea','ordered','shipped','delivered','wrapped','given'];
 const STATUS_LABEL = { idea:'Idea', ordered:'Ordered', shipped:'Shipped', delivered:'Delivered', wrapped:'Wrapped', given:'Given' };
 const OCCASIONS = ['Christmas','Boxing Day','Birthday','Anniversary','Other'];
 const CARRIERS = { ups:'UPS', usps:'USPS', fedex:'FedEx', amazon:'Amazon', dhl:'DHL', other:'Other' };
+const TRACK_LABEL = { NotFound:'Not found yet', InfoReceived:'Label created', InTransit:'In transit', OutForDelivery:'Out for delivery 🚚',
+  AvailableForPickup:'Ready for pickup', DeliveryFailure:'Delivery failed ⚠️', Exception:'Problem ⚠️', Expired:'Tracking expired', Delivered:'Delivered ✅' };
+const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000);
+  return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
 
 // ───────── Tracking helpers ─────────
 function guessCarrier(num) {
@@ -208,6 +212,7 @@ function giftRow(g, showPerson) {
     <div class="main" data-edit="${g.id}">
       <div class="title">${esc(g.title)}</div>
       ${bits.length ? `<div class="meta">${bits.join(' · ')}</div>` : ''}
+      ${g.tracking_status ? `<div class="meta" style="color:var(--blue)">${TRACK_LABEL[g.tracking_status] || esc(g.tracking_status)}${g.tracking_event ? ' — ' + esc(g.tracking_event) : ''} <span class="muted" style="font-size:12px">· ${ago(g.tracking_checked_at)}</span></div>` : ''}
       <div class="links">
         ${g.order_url ? `<a href="${esc(safeUrl(g.order_url))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Order ↗</a>` : ''}
         ${link ? `<a href="${esc(safeUrl(link))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Track${g.carrier ? ' (' + CARRIERS[g.carrier] + ')' : ''} ↗</a>` : (g.tracking_number ? `<span class="muted">#${esc(g.tracking_number)}</span>` : '')}
@@ -245,7 +250,7 @@ function render() {
         <div class="person-head">
           <b>${esc(p.name)} ${done ? '✅' : ''}</b>
           <span class="muted">${money(pSpent) || '$0'}${p.budget ? ' / ' + money(p.budget) : ''}
-            <button class="ghost" data-person="${p.id}">Edit</button></span>
+            <button class="ghost" data-history="${p.id}">History</button><button class="ghost" data-person="${p.id}">Edit</button></span>
         </div>
         ${p.budget ? `<div class="bar ${pSpent > p.budget ? 'over' : ''}"><i style="width:${pct}%"></i></div>` : ''}
         ${p.notes ? `<div class="muted" style="margin-top:6px">${esc(p.notes)}</div>` : ''}
@@ -257,6 +262,7 @@ function render() {
   document.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => giftSheet(gifts.find(g => g.id === el.dataset.edit)));
   document.querySelectorAll('[data-next]').forEach(el => el.onclick = () => advance(el.dataset.next));
   document.querySelectorAll('[data-person]').forEach(el => el.onclick = () => personSheet(people.find(p => p.id === el.dataset.person)));
+  document.querySelectorAll('[data-history]').forEach(el => el.onclick = () => historySheet(people.find(p => p.id === el.dataset.history)));
   document.querySelectorAll('[data-add-for]').forEach(el => el.onclick = () => giftSheet(null, el.dataset.addFor));
 }
 
@@ -329,10 +335,12 @@ function giftSheet(g, recipientId) {
       <div style="flex:0 0 120px"><label>Carrier</label><select id="g-carrier"><option value="">—</option>${Object.entries(CARRIERS).map(([k, v]) => `<option value="${k}" ${k === g?.carrier ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     </div>
     <label>Tracking link (optional — built from the number for UPS, USPS, FedEx, DHL)</label><input id="g-track" type="url" value="${esc(g?.tracking_url)}">
+    ${g?.tracking_status ? `<p class="muted" style="margin:8px 0 0">Live tracking: <b>${TRACK_LABEL[g.tracking_status] || esc(g.tracking_status)}</b>${g.tracking_event ? ' — ' + esc(g.tracking_event) : ''} (checked ${ago(g.tracking_checked_at)})</p>` : (g?.tracking_number ? `<p class="muted" style="margin:8px 0 0">Live tracking updates every 3 hours.</p>` : '')}
     <label>Expected delivery</label><input id="g-date" type="date" value="${esc(g?.expected_date)}">
     <label>Notes</label><textarea id="g-notes">${esc(g?.notes)}</textarea>
     <div class="row" style="margin-top:14px">
       ${g ? `<button class="ghost" id="g-del" style="flex:0 0 auto">Delete</button>` : ''}
+      ${g && g.status === 'idea' ? `<button class="ghost" id="g-next" style="flex:0 0 auto">Save for next year</button>` : ''}
       <span></span><button class="ghost" id="g-cancel" style="flex:0 0 auto">Cancel</button>
       <button id="g-save" style="flex:0 0 auto">Save</button>
     </div>`);
@@ -351,12 +359,18 @@ function giftSheet(g, recipientId) {
       tracking_number: v('g-num') || null, carrier: v('g-carrier') || null, tracking_url: v('g-track') || null,
       expected_date: v('g-date') || null, notes: v('g-notes') || null,
     };
+    if (!g || (g.tracking_number || '') !== (row.tracking_number || '')) Object.assign(row, { tracking_registered: false, tracking_status: null, tracking_event: null, tracking_checked_at: null, delivered_notified: false });
     if (!row.title) return toast('Name the gift');
     $('g-save').disabled = true;
     const { error } = g ? await sb.from('gifts').update(row).eq('id', g.id) : await sb.from('gifts').insert(row);
     $('g-save').disabled = false;
     if (error) return toast(error.message);
     closeSheet(); toast('Saved'); load();
+  };
+  if (g && $('g-next')) $('g-next').onclick = async () => {
+    const { error } = await sb.from('gifts').update({ year: g.year + 1 }).eq('id', g.id);
+    if (error) return toast(error.message);
+    closeSheet(); toast(`Moved to ${g.year + 1}`); load();
   };
   if (g) $('g-del').onclick = async () => {
     if (!confirm(`Delete "${g.title}"?`)) return;
@@ -366,6 +380,38 @@ function giftSheet(g, recipientId) {
   };
 }
 $('fab').onclick = () => giftSheet(null);
+
+$('refresh').onclick = async () => {
+  $('refresh').disabled = true; $('refresh').textContent = 'Checking…';
+  const { data, error } = await sb.functions.invoke('gift-tracking', { body: {} });
+  $('refresh').disabled = false; $('refresh').textContent = '↻ Check tracking';
+  let msg = error ? (await error.context?.json?.().catch(() => null))?.error || error.message : `Checked ${data.checked ?? 0} package${data.checked === 1 ? '' : 's'}`;
+  if (data?.errors?.length) msg += ` (${data.errors.length} issue${data.errors.length === 1 ? '' : 's'})`;
+  toast(msg); load();
+};
+
+function historySheet(p) {
+  const mine = gifts.filter(g => g.recipient_id === p.id).sort((a, b) => b.year - a.year || a.occasion.localeCompare(b.occasion));
+  const years = [...new Set(mine.map(g => g.year))];
+  openSheet(`<h3>Gifts for ${esc(p.name)}</h3>
+    ${p.notes ? `<p class="muted" style="margin:0 0 8px">${esc(p.notes)}</p>` : ''}
+    ${years.length ? years.map(y => { const list = mine.filter(g => g.year === y);
+      const spent = list.filter(g => g.status !== 'idea').reduce((s, g) => s + (+g.price || 0), 0);
+      return `<h2 style="margin-top:16px">${y}${spent ? ` · ${money(spent)}` : ''}</h2><div class="card">${list.map(g => `
+        <div class="gift"><div class="main"><div class="title">${esc(g.title)}</div>
+          <div class="meta">${esc(g.occasion)}${g.price != null ? ' · ' + money(g.price) : ''}${g.store ? ' · ' + esc(g.store) : ''}</div></div>
+          ${g.status === 'idea' && y < year() ? `<button class="ghost" data-reuse="${g.id}" style="font-size:13px">Use again</button>` : `<span class="chip s-${g.status}">${STATUS_LABEL[g.status]}</span>`}
+        </div>`).join('')}</div>`; }).join('') : '<p class="muted">No gifts yet.</p>'}
+    <div class="row" style="margin-top:12px"><span></span><button id="h-close" style="flex:0 0 auto">Close</button></div>`);
+  $('h-close').onclick = closeSheet;
+  document.querySelectorAll('[data-reuse]').forEach(b => b.onclick = async () => {
+    const g = gifts.find(x => x.id === b.dataset.reuse);
+    const { error } = await sb.from('gifts').insert({ recipient_id: g.recipient_id, occasion: g.occasion, year: year(), title: g.title,
+      price: g.price, store: g.store, order_url: null, notes: g.notes, status: 'idea' });
+    if (error) return toast(error.message);
+    toast(`Added "${g.title}" for ${year()}`); closeSheet(); load();
+  });
+}
 
 function init() { load(); }
 </script>

@@ -1,9 +1,16 @@
-# Gifts
+# Gift Tracker
 
-Private gift tracker: people, gift ideas, what you bought (order link), and delivery tracking (UPS/USPS/FedEx/DHL links are built from the tracking number; Amazon uses the order link).
+Private gift tracker: people, gift ideas, what you bought (order link), and delivery tracking.
 
 - App: https://mattkrnr.github.io/gift-tracker/
-- Data: Supabase "Personal" — `gift_recipients`, `gifts`. Row-level security allows only Matt's account (`private.is_matt()`), not the shared allowed-users list.
-- Status flow: Idea → Ordered → Shipped → Delivered → Wrapped → Given (tap the chip to advance).
+- Data: Supabase "Personal" — `gift_recipients`, `gifts`. Only Matt's account can read or write (`private.is_matt()`).
 
-Roadmap: Phase 2 — automatic delivery status from a tracking API; gift history by person ("what did I get Mom last year?").
+## Features
+- People with optional budgets and notes (sizes, likes); spent-vs-budget bar.
+- Gifts by year and occasion (Christmas, Boxing Day, Birthday, …). Tap the status chip to advance: Idea → Ordered → Shipped → Delivered → Wrapped → Given.
+- Order link + tracking number; carrier guessed from the number, tracking link built for UPS / USPS / FedEx / DHL.
+- **Live tracking:** edge function `gift-tracking` (in `supabase/functions/gift-tracking`) checks 17TRACK every 3 hours (pg_cron job `gift-tracking-sync`) and on the "Check tracking" button. It shows the latest carrier event and ETA, moves gifts to Shipped / Delivered on its own, and emails once when something is delivered.
+- Per-person **History** across years; "Use again" turns an old idea into one for this year; "Save for next year" pushes an idea forward.
+
+## Setup
+Supabase → Edge Functions → Secrets: `SEVENTEEN_TRACK_KEY` (17TRACK API key; new accounts get 200 free tracking numbers, one-time) and `RESEND_API_KEY` (for the delivered email; shared with Home Maintenance).
