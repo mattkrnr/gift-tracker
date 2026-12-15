@@ -7,13 +7,17 @@
 <meta name="apple-mobile-web-app-title" content="Gifts">
 <meta name="theme-color" content="#fbf7f2">
 <title>Gifts</title>
+<script>
+  // Runs before anything is drawn, so a reload while hidden never flashes the gifts
+  try { if (localStorage.getItem('gifts-hidden') === '1') { document.documentElement.classList.add('private'); document.title = 'Notes'; } } catch {}
+</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   :root { --bg:#fbf7f2; --card:#fff; --ink:#1f1d1a; --muted:#7a746b; --line:#ebe4da; --accent:#a8323a; --accent-soft:#f6e3e4; --green:#2f6b4f; --green-soft:#e2efe8; --amber:#9a6a12; --amber-soft:#f7ecd6; --blue:#2c5d8f; --blue-soft:#e1ebf5; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  main { max-width:680px; margin:0 auto; padding:calc(16px + env(safe-area-inset-top)) 16px 96px; }
-  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; gap:8px; }
+  main { max-width:680px; margin:0 auto; padding:8px 16px 96px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin:0 -16px 12px; padding:calc(8px + env(safe-area-inset-top)) 16px 8px; gap:8px; position:sticky; top:0; background:var(--bg); z-index:5; }
   h1 { font-size:26px; margin:0; letter-spacing:-.02em; }
   h2 { font-size:15px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:22px 0 8px; }
   a { color:var(--accent); }
@@ -59,6 +63,12 @@
   .sheet { background:var(--bg); width:100%; max-width:680px; max-height:92vh; overflow:auto; border-radius:18px 18px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); }
   .sheet h3 { margin:0 0 4px; }
   .toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 16px; border-radius:999px; font-size:14px; z-index:20; }
+  .sheet button.sheet-hide { position:sticky; top:0; float:right; z-index:1; padding:3px 12px; font-size:14px; }
+  #cover { display:none; position:fixed; inset:0; z-index:100; background:var(--bg); padding:calc(16px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); flex-direction:column; align-items:center; }
+  #cover > div { width:100%; max-width:648px; flex:1; }
+  html.private { overflow:hidden; }
+  html.private body > *:not(#cover) { visibility:hidden !important; }
+  html.private #cover { display:flex; }
   .empty { text-align:center; padding:28px 12px; }
 </style>
 </head>
@@ -66,7 +76,10 @@
 <main>
   <header>
     <h1><a id="home-link" href="/" class="hidden" style="color:inherit; text-decoration:none; margin-right:6px" aria-label="All apps">←</a>🎁 Gifts</h1>
-    <button id="signout" class="ghost hidden">Sign out</button>
+    <div style="white-space:nowrap">
+      <button id="hide" class="soft hidden" title="Hide everything (Esc)">Hide</button>
+      <button id="signout" class="ghost hidden">Sign out</button>
+    </div>
   </header>
 
   <section id="auth" class="card hidden">
@@ -107,6 +120,11 @@
 
 <button id="fab" class="fab hidden">+ Gift</button>
 <div id="sheet-root"></div>
+
+<div id="cover">
+  <div><h1>Notes</h1><p class="muted">No notes yet.</p></div>
+  <button id="unhide" class="ghost" style="color:var(--muted)">Show</button>
+</div>
 
 <script>
 const SUPABASE_URL = 'https://lvaxrikegqknfkzrvmbr.supabase.co';
@@ -154,6 +172,23 @@ function trackingLink(g) {
 }
 const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : (u ? 'https://' + u : '');
 
+// ───────── Hide everything ─────────
+// Covers the whole page with a blank "Notes" screen. Open forms keep what was typed, and it stays hidden after a reload.
+// Esc only ever hides, so mashing it can't bring the gifts back. H or the Show button does.
+const isHidden = () => document.documentElement.classList.contains('private');
+function setHidden(on) {
+  document.documentElement.classList.toggle('private', on);
+  document.title = on ? 'Notes' : 'Gifts';
+  store.set('gifts-hidden', on ? '1' : '0');
+  if (on) document.activeElement?.blur();
+}
+$('hide').onclick = () => setHidden(true);
+$('unhide').onclick = () => setHidden(false);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); setHidden(true); }
+  else if (isHidden() && e.key.toLowerCase() === 'h' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setHidden(false); }
+});
+
 // ───────── Auth ─────────
 $('google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href.split('#')[0] } });
 $('signout').onclick = $('signout2').onclick = () => sb.auth.signOut();
@@ -170,6 +205,7 @@ sb.auth.onAuthStateChange((_e, session) => {
 function show(which) {
   ['auth','denied','app'].forEach(s => $(s).classList.toggle('hidden', s !== which));
   $('signout').classList.toggle('hidden', which !== 'app');
+  $('hide').classList.toggle('hidden', which !== 'app');
   $('fab').classList.toggle('hidden', which !== 'app');
 }
 sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); });
@@ -277,8 +313,9 @@ async function advance(id) {
 
 // ───────── Sheets ─────────
 function openSheet(html) {
-  $('sheet-root').innerHTML = `<div class="sheet-bg"><div class="sheet">${html}</div></div>`;
+  $('sheet-root').innerHTML = `<div class="sheet-bg"><div class="sheet"><button class="soft sheet-hide" title="Hide everything (Esc)">Hide</button>${html}</div></div>`;
   const bg = $('sheet-root').firstChild;
+  bg.querySelector('.sheet-hide').onclick = () => setHidden(true);
   bg.onclick = e => { if (e.target === bg) closeSheet(); };
   return bg;
 }
