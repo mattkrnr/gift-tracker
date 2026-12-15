@@ -11,6 +11,7 @@ Private gift tracker: people, gift ideas, what you bought (order link), and deli
 - Order link + tracking number; carrier guessed from the number, tracking link built for UPS / USPS / FedEx / DHL.
 - **Live tracking:** edge function `gift-tracking` (in `supabase/functions/gift-tracking`) checks 17TRACK every 3 hours (pg_cron job `gift-tracking-sync`) and on the "Check tracking" button. It shows the latest carrier event and ETA, moves gifts to Shipped / Delivered on its own, and emails once when something is delivered.
 - Per-person **History** across years; "Use again" turns an old idea into one for this year; "Save for next year" pushes an idea forward.
+- **Amazonable** tag (`gifts.amazonable`): tick it on a gift, then use the Amazonable filter to see only what's quick to order.
 - **Hide:** the Hide button (top of the page and of any open form) or `Esc` swaps everything for a blank "Notes" page, including the tab title. `H` or the Show button brings it back. It stays hidden after a reload.
 
 ## Setup
