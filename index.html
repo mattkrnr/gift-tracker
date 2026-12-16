@@ -33,10 +33,16 @@
   .row { display:flex; gap:10px; align-items:center; }
   .row > * { flex:1; }
   .hidden { display:none !important; }
-  .filters { display:flex; gap:8px; }
+  .filters { display:flex; flex-wrap:wrap; gap:8px; }
   .filters select { width:auto; padding:6px 10px; font-size:14px; }
   .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
   .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 4px; text-align:center; }
+  button.stat { color:var(--ink); }
+  button.stat[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); }
+  button.stat[aria-pressed="true"] span { color:var(--accent); font-weight:600; }
+  .pick { display:flex; align-items:center; gap:12px; width:100%; text-align:left; background:var(--card); color:var(--ink); border:1px solid var(--line); margin-top:8px; padding:11px 14px; }
+  .pick[aria-current="true"] { border-color:var(--accent); }
+  .pick .chip { flex:0 0 84px; text-align:center; cursor:inherit; }
   .stat b { display:block; font-size:20px; }
   .stat span { font-size:12px; color:var(--muted); }
   .spend { margin-top:10px; font-size:14px; color:var(--muted); }
@@ -62,6 +68,7 @@
   .s-shipped { background:var(--blue-soft); color:var(--blue); }
   .s-delivered { background:var(--green-soft); color:var(--green); }
   .s-wrapped { background:var(--accent-soft); color:var(--accent); }
+  .s-done { background:var(--green); color:#fff; }
   .s-given { background:#ece8f6; color:#5b4a8f; }
   .fab { position:fixed; right:20px; bottom:calc(20px + env(safe-area-inset-bottom)); border-radius:999px; padding:14px 20px; box-shadow:0 4px 14px rgba(0,0,0,.18); font-weight:600; }
   .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:flex-end; justify-content:center; z-index:10; }
@@ -102,14 +109,15 @@
     <div class="filters" style="margin-bottom:12px">
       <select id="f-year"></select>
       <select id="f-occasion"></select>
+      <select id="f-person" aria-label="Person"></select>
       <button id="f-amazon" aria-pressed="false">Amazonable</button>
     </div>
 
-    <div class="stats">
-      <div class="stat"><b id="n-idea">0</b><span>ideas</span></div>
-      <div class="stat"><b id="n-coming">0</b><span>on the way</span></div>
-      <div class="stat"><b id="n-here">0</b><span>here, unwrapped</span></div>
-      <div class="stat"><b id="n-ready">0</b><span>wrapped/given</span></div>
+    <div class="stats" role="group" aria-label="Filter by status">
+      <button class="stat" data-group="todo" aria-pressed="false"><b>0</b><span>not ordered</span></button>
+      <button class="stat" data-group="ordered" aria-pressed="false"><b>0</b><span>ordered</span></button>
+      <button class="stat" data-group="have" aria-pressed="false"><b>0</b><span>have it</span></button>
+      <button class="stat" data-group="done" aria-pressed="false"><b>0</b><span>done</span></button>
     </div>
     <div class="spend" id="spend"></div>
 
@@ -144,8 +152,12 @@ const money = n => n == null || n === '' ? '' : '$' + Number(n).toLocaleString(u
 const toast = msg => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2200); };
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
-const STATUSES = ['idea','ordered','shipped','delivered','wrapped','given'];
-const STATUS_LABEL = { idea:'Idea', ordered:'Ordered', shipped:'Shipped', delivered:'Delivered', wrapped:'Wrapped', given:'Given' };
+const STATUSES = ['idea','ordered','shipped','delivered','wrapped','done','given'];
+const STATUS_LABEL = { idea:'Idea', ordered:'Ordered', shipped:'Shipped', delivered:'Have it', wrapped:'Wrapped', done:'Done', given:'Given' };
+const STATUS_HELP = { idea:'Not bought or made yet', ordered:'Bought, waiting on it', shipped:'On its way', delivered:'Arrived, picked up in a store, or printed',
+  wrapped:'Wrapped and ready', done:'Nothing left to do', given:'They have it' };
+// The tiles at the top: each is a count and a filter
+const GROUPS = { todo:['idea'], ordered:['ordered','shipped'], have:['delivered'], done:['wrapped','done','given'] };
 const OCCASIONS = ['Christmas','Boxing Day','Birthday','Anniversary','Other'];
 const CARRIERS = { ups:'UPS', usps:'USPS', fedex:'FedEx', amazon:'Amazon', dhl:'DHL', other:'Other' };
 const TRACK_LABEL = { NotFound:'Not found yet', InfoReceived:'Label created', InTransit:'In transit', OutForDelivery:'Out for delivery 🚚',
@@ -239,14 +251,23 @@ function fillFilters() {
   const occs = [...new Set([...OCCASIONS, ...gifts.map(g => g.occasion)])];
   const o = store.get('gifts-occasion', 'all');
   $('f-occasion').innerHTML = `<option value="all">All occasions</option>` + occs.map(v => `<option ${v === o ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const who = $('f-person').value;
+  $('f-person').innerHTML = `<option value="all">Everyone</option>` + people.map(p => `<option value="${p.id}" ${p.id === who ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
 }
+$('f-person').onchange = () => render();
 $('f-year').onchange = () => { store.set('gifts-year', $('f-year').value); render(); };
 $('f-occasion').onchange = () => { store.set('gifts-occasion', $('f-occasion').value); render(); };
 
 let amazonOnly = false;
 $('f-amazon').onclick = () => { amazonOnly = !amazonOnly; $('f-amazon').setAttribute('aria-pressed', amazonOnly); render(); };
 
-function visibleGifts() { return gifts.filter(g => g.year === year() && (occ() === 'all' || g.occasion === occ()) && (!amazonOnly || g.amazonable)); }
+// Tap a tile to see only those gifts; tap it again to see everything
+let group = null;
+document.querySelectorAll('[data-group]').forEach(b => b.onclick = () => { group = group === b.dataset.group ? null : b.dataset.group; render(); });
+const person = () => $('f-person').value || 'all';
+
+// Everything except the status tiles, so the tile counts stay put while one is selected
+function visibleGifts() { return gifts.filter(g => g.year === year() && (occ() === 'all' || g.occasion === occ()) && (!amazonOnly || g.amazonable) && (person() === 'all' || g.recipient_id === person())); }
 
 function giftRow(g, showPerson) {
   const link = trackingLink(g);
@@ -263,20 +284,21 @@ function giftRow(g, showPerson) {
         ${link ? `<a href="${esc(safeUrl(link))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Track${g.carrier ? ' (' + CARRIERS[g.carrier] + ')' : ''} ↗</a>` : (g.tracking_number ? `<span class="muted">#${esc(g.tracking_number)}</span>` : '')}
       </div>
     </div>
-    <button class="chip s-${g.status}" data-next="${g.id}" title="Tap to move to the next status">${STATUS_LABEL[g.status]}</button>
+    <button class="chip s-${g.status}" data-next="${g.id}" title="Change status">${STATUS_LABEL[g.status]}</button>
   </div>`;
 }
 
 function render() {
-  const vis = visibleGifts();
-  const count = s => vis.filter(g => s.includes(g.status)).length;
-  $('n-idea').textContent = count(['idea']);
-  $('n-coming').textContent = count(['ordered','shipped']);
-  $('n-here').textContent = count(['delivered']);
-  $('n-ready').textContent = count(['wrapped','given']);
-  const spent = vis.filter(g => g.status !== 'idea').reduce((s, g) => s + (+g.price || 0), 0);
+  const base = visibleGifts();
+  document.querySelectorAll('[data-group]').forEach(b => {
+    b.querySelector('b').textContent = base.filter(g => GROUPS[b.dataset.group].includes(g.status)).length;
+    b.setAttribute('aria-pressed', group === b.dataset.group);
+  });
+  const vis = group ? base.filter(g => GROUPS[group].includes(g.status)) : base;
+  const filtering = !!group || amazonOnly;
+  const spent = base.filter(g => g.status !== 'idea').reduce((s, g) => s + (+g.price || 0), 0);
   const budget = people.reduce((s, p) => s + (+p.budget || 0), 0);
-  $('spend').innerHTML = `Spent <b>${money(spent) || '$0'}</b>${budget && occ() === 'all' && !amazonOnly ? ` of ${money(budget)} total budget` : ''}`;
+  $('spend').innerHTML = `Spent <b>${money(spent) || '$0'}</b>${budget && occ() === 'all' && !amazonOnly && person() === 'all' ? ` of ${money(budget)} total budget` : ''}`;
 
   const coming = vis.filter(g => ['ordered','shipped'].includes(g.status))
     .sort((a, b) => (a.expected_date || '9999').localeCompare(b.expected_date || '9999'));
@@ -285,14 +307,15 @@ function render() {
 
   if (!people.length) {
     $('people').innerHTML = `<div class="card empty"><p><b>Start with the people you're buying for.</b></p><p class="muted">Then add ideas, and once you buy, paste the order link and tracking number.</p></div>`;
-  } else if (amazonOnly && !vis.length) {
-    $('people').innerHTML = `<div class="card empty"><p class="muted">Nothing tagged Amazonable here. Open a gift and tick the box to tag it.</p></div>`;
+  } else if (filtering && !vis.length) {
+    $('people').innerHTML = `<div class="card empty"><p class="muted">No gifts match these filters.</p></div>`;
   } else {
-    $('people').innerHTML = people.filter(p => !amazonOnly || vis.some(g => g.recipient_id === p.id)).map(p => {
+    $('people').innerHTML = people.filter(p => (person() === 'all' || p.id === person()) && (!filtering || vis.some(g => g.recipient_id === p.id))).map(p => {
       const mine = vis.filter(g => g.recipient_id === p.id).sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status));
-      const pSpent = mine.filter(g => g.status !== 'idea').reduce((s, g) => s + (+g.price || 0), 0);
+      const all = base.filter(g => g.recipient_id === p.id);
+      const pSpent = all.filter(g => g.status !== 'idea').reduce((s, g) => s + (+g.price || 0), 0);
       const pct = p.budget ? Math.min(100, pSpent / p.budget * 100) : 0;
-      const done = mine.length && mine.every(g => ['wrapped','given'].includes(g.status));
+      const done = all.length && all.every(g => GROUPS.done.includes(g.status));
       return `<div class="card">
         <div class="person-head">
           <b>${esc(p.name)} ${done ? '✅' : ''}</b>
@@ -307,19 +330,22 @@ function render() {
     }).join('');
   }
   document.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => giftSheet(gifts.find(g => g.id === el.dataset.edit)));
-  document.querySelectorAll('[data-next]').forEach(el => el.onclick = () => advance(el.dataset.next));
+  document.querySelectorAll('[data-next]').forEach(el => el.onclick = () => statusSheet(gifts.find(g => g.id === el.dataset.next)));
   document.querySelectorAll('[data-person]').forEach(el => el.onclick = () => personSheet(people.find(p => p.id === el.dataset.person)));
   document.querySelectorAll('[data-history]').forEach(el => el.onclick = () => historySheet(people.find(p => p.id === el.dataset.history)));
   document.querySelectorAll('[data-add-for]').forEach(el => el.onclick = () => giftSheet(null, el.dataset.addFor));
 }
 
-async function advance(id) {
-  const g = gifts.find(x => x.id === id);
-  const next = STATUSES[Math.min(STATUSES.indexOf(g.status) + 1, STATUSES.length - 1)];
-  if (next === g.status) return;
-  const { error } = await sb.from('gifts').update({ status: next }).eq('id', id);
-  if (error) return toast(error.message);
-  g.status = next; render(); toast(`${g.title}: ${STATUS_LABEL[next]}`);
+function statusSheet(g) {
+  openSheet(`<h3>${esc(g.title)}</h3><p class="muted" style="margin:0">Where is this one at?</p>
+    ${STATUSES.map(s => `<button class="pick" data-status="${s}" aria-current="${s === g.status}"><span class="chip s-${s}">${STATUS_LABEL[s]}</span><span class="muted">${STATUS_HELP[s]}</span></button>`).join('')}`);
+  document.querySelectorAll('[data-status]').forEach(b => b.onclick = async () => {
+    const next = b.dataset.status;
+    if (next === g.status) return closeSheet();
+    const { error } = await sb.from('gifts').update({ status: next }).eq('id', g.id);
+    if (error) return toast(error.message);
+    g.status = next; closeSheet(); render(); toast(`${g.title}: ${STATUS_LABEL[next]}`);
+  });
 }
 
 // ───────── Sheets ─────────
