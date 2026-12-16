@@ -1,19 +1,26 @@
 # Gift Tracker
 
-Private gift tracker: people, gift ideas, what you bought (order link), and delivery tracking.
+Track gifts you're giving, and share what you'd like so family and friends can pick from it without doubling up or spoiling it.
 
 - App: https://mattkrnr.github.io/gift-tracker/
-- Data: Supabase "Personal" — `gift_recipients`, `gifts`. Only Matt's account can read or write (`private.is_matt()`).
+- Data: the shared Supabase project (WheelOfWhimsy). Schema and security rules: `supabase/schema.sql`. Google sign-in.
 
-## Features
-- People with optional budgets and notes (sizes, likes); spent-vs-budget bar.
-- Gifts by year and occasion (Christmas, Boxing Day, Birthday, …). Tap the status chip to pick a status: Idea, Ordered, Shipped, Have it (stored as `delivered`: arrived, bought in a store, or printed), Wrapped, Done, Given.
-- Filters: tap the tiles (not ordered / ordered / have it / done), plus person, occasion, year and Amazonable. They combine.
-- Order link + tracking number; carrier guessed from the number, tracking link built for UPS / USPS / FedEx / DHL.
-- **Live tracking:** edge function `gift-tracking` (in `supabase/functions/gift-tracking`) checks 17TRACK every 3 hours (pg_cron job `gift-tracking-sync`) and on the "Check tracking" button. It shows the latest carrier event and ETA, moves gifts to Shipped / Delivered on its own, and emails once when something is delivered.
-- Per-person **History** across years; "Use again" turns an old idea into one for this year; "Save for next year" pushes an idea forward.
-- **Amazonable** tag (`gifts.amazonable`): tick it on a gift, then use the Amazonable filter to see only what's quick to order.
-- **Hide:** the Hide button (top of the page and of any open form) or `Esc` swaps everything for a blank "Notes" page, including the tab title. `H` or the Show button brings it back. It stays hidden after a reload.
+## Giving (private to each person)
+- People with optional budgets and notes; gifts by year and occasion, with price, store, order link and tracking.
+- Tap a gift's status to pick: Idea, Ordered, Shipped, Have it (stored as `delivered`: arrived, bought in a store, or printed), Wrapped, Done, Given.
+- Filters combine: the tiles (not ordered / ordered / have it / done), person, occasion, year, Amazonable.
+- History per person, "Use again", and "Save for next year".
 
-## Setup
-Supabase → Edge Functions → Secrets: `SEVENTEEN_TRACK_KEY` (17TRACK API key; new accounts get 200 free tracking numbers, one-time) and `RESEND_API_KEY` (for the delivered email; shared with Home Maintenance).
+## Wants
+- Everyone has one wants list and picks who sees it, by Google email. The app sends no email, so text people the link.
+- Sharing a list with someone's email is also their invite. Nobody else can get in.
+- **I'll get this** copies the item to your gifts and marks it taken. Others see "Taken", not who. One claim per item; deleting your gift frees it.
+- **The list's owner never finds out.** `gift_taken()` skips your own list, other people's claims can't be read, and columns that could be used to work around that can't be edited.
+- If the owner removes a taken item, the buyer keeps the gift with a note that it came off the list.
+- **Lists I manage:** for a child. The people managing it do see what's taken, and the owner can let someone else edit it too.
+
+## Hide
+The Hide button or `Esc` swaps everything for a blank "Notes" page. `H` or Show brings it back. It stays hidden after a reload.
+
+## Package tracking
+Edge function `gift-tracking` checks 17TRACK every 3 hours (pg_cron `gift-tracking-sync`) and on "Check tracking". Needs the secret `SEVENTEEN_TRACK_KEY` (Supabase → Edge Functions → Secrets). New 17TRACK accounts get 200 free tracking numbers, one-time, shared by everyone using the app. Optional `RESEND_API_KEY` emails Matt when one of his is delivered.

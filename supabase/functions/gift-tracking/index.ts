@@ -1,13 +1,13 @@
 // Gift Tracker: automatic delivery status via 17TRACK (https://api.17track.net, API v2.4).
-// Called every 3 hours by pg_cron (x-cron-secret header), or by the app's Refresh button (Matt's sign-in token).
+// Called every 3 hours by pg_cron (x-cron-secret header: everyone's gifts), or by the app's Refresh button (only the signed-in person's gifts).
 // For each gift with a tracking number that isn't delivered yet: registers the number once, then reads its
 // latest status, latest carrier event and estimated delivery. Moves Ordered -> Shipped -> Delivered automatically
-// and emails Matt once when something is delivered (if RESEND_API_KEY is set).
-// Secrets: SEVENTEEN_TRACK_KEY (required), RESEND_API_KEY (optional, shared with Home Maintenance).
+// and emails Matt (only Matt: the Resend test sender can't reach anyone else) once when something of his is delivered.
+// Secrets: SEVENTEEN_TRACK_KEY (required), RESEND_API_KEY (optional).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const OWNER = "2f388ba8-e793-41fd-a664-a582aeb33655";
+const OWNER = "3ddd71f8-1c97-4f78-9509-9a3cfb0747b0";
 const APP_URL = "https://mattkrnr.github.io/gift-tracker/";
 const API = "https://api.17track.net/track/v2.4";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -16,16 +16,19 @@ const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { sta
 // deno-lint-ignore no-explicit-any
 type Any = any;
 
-async function allowed(req: Request) {
+// Returns "all" for the scheduled run, a user id for a signed-in member, or null.
+async function caller(req: Request): Promise<string | null> {
   const secret = req.headers.get("x-cron-secret");
   if (secret) {
-    const { data, error } = await db.rpc("sb_check_cron_secret", { p_secret: secret });
-    return !error && data === true;
+    const { data, error } = await db.rpc("gift_check_cron_secret", { p_secret: secret });
+    return !error && data === true ? "all" : null;
   }
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-  if (!token) return false;
+  if (!token) return null;
   const { data } = await db.auth.getUser(token);
-  return data.user?.id === OWNER;
+  if (!data.user) return null;
+  const { data: member } = await db.from("gift_profiles").select("user_id").eq("user_id", data.user.id).maybeSingle();
+  return member ? data.user.id : null;
 }
 
 async function call17(path: string, body: unknown, key: string): Promise<Any> {
@@ -41,13 +44,16 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  if (!(await allowed(req))) return json({ error: "forbidden" }, 403);
+  const who = await caller(req);
+  if (!who) return json({ error: "forbidden" }, 403);
   const key = Deno.env.get("SEVENTEEN_TRACK_KEY");
-  if (!key) return json({ error: "SEVENTEEN_TRACK_KEY isn't set in Supabase yet" }, 503);
+  if (!key) return json({ error: "Package tracking isn't set up yet" }, 503);
 
-  const { data: gifts, error } = await db.from("gifts")
-    .select("id,title,status,tracking_number,tracking_registered,tracking_status,delivered_notified,recipient_id")
-    .eq("user_id", OWNER).not("tracking_number", "is", null).in("status", ["ordered", "shipped"]);
+  let q = db.from("gifts")
+    .select("id,user_id,title,status,tracking_number,tracking_registered,tracking_status,delivered_notified,recipient_id")
+    .not("tracking_number", "is", null).in("status", ["ordered", "shipped"]);
+  if (who !== "all") q = q.eq("user_id", who);
+  const { data: gifts, error } = await q;
   if (error) return json({ error: error.message }, 500);
   const list: Any[] = (gifts ?? []).filter((g) => clean(g.tracking_number).length >= 8);
   if (!list.length) return json({ checked: 0 });
@@ -97,7 +103,7 @@ Deno.serve(async (req) => {
         if (upd.tracking_eta) upd.expected_date = upd.tracking_eta;
         await db.from("gifts").update(upd).eq("id", g.id);
         out.updated++;
-        if (status === "Delivered" && !g.delivered_notified) out.delivered.push(g.id);
+        if (status === "Delivered" && !g.delivered_notified && g.user_id === OWNER) out.delivered.push(g.id);
       }
     }
     for (const rj of d.rejected ?? []) out.errors.push(`${rj.number}: ${rj?.error?.message ?? "rejected"}`);

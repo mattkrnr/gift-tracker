@@ -74,13 +74,22 @@
   .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:flex-end; justify-content:center; z-index:10; }
   .sheet { background:var(--bg); width:100%; max-width:680px; max-height:92vh; overflow:auto; border-radius:18px 18px 0 0; padding:16px 16px calc(20px + env(safe-area-inset-bottom)); }
   .sheet h3 { margin:0 0 4px; }
-  .toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 16px; border-radius:999px; font-size:14px; z-index:20; }
+  .toast { width:max-content; max-width:88vw; text-align:center; position:fixed; left:50%; bottom:90px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 16px; border-radius:999px; font-size:14px; z-index:20; }
   .sheet button.sheet-hide { position:sticky; top:0; float:right; z-index:1; padding:3px 12px; font-size:14px; }
   #cover { display:none; position:fixed; inset:0; z-index:100; background:var(--bg); padding:calc(16px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); flex-direction:column; align-items:center; }
   #cover > div { width:100%; max-width:648px; flex:1; }
   html.private { overflow:hidden; }
   html.private body > *:not(#cover) { visibility:hidden !important; }
   html.private #cover { display:flex; }
+  .tabs { display:flex; gap:4px; background:var(--line); border-radius:12px; padding:4px; margin-bottom:14px; }
+  .tabs button { flex:1; background:transparent; color:var(--muted); font-weight:600; }
+  .tabs button[aria-pressed="true"] { background:#fff; color:var(--ink); }
+  .gift .side { flex:0 0 auto; }
+  .take { font-size:14px; padding:7px 12px; }
+  .s-taken { background:#eee; color:#555; cursor:default; }
+  .s-mine { background:var(--green-soft); color:var(--green); padding:5px 12px; }
+  .share-row { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--line); }
+  .share-row > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
   .empty { text-align:center; padding:28px 12px; }
 </style>
 </head>
@@ -95,17 +104,24 @@
   </header>
 
   <section id="auth" class="card hidden">
-    <p style="margin-top:0">Private gift tracker. Sign in with your Google account.</p>
+    <p style="margin-top:0">Keep track of gifts you're giving, and share what you'd like. Sign in with your Google account.</p>
     <button id="google" style="width:100%">Continue with Google</button>
     <p id="auth-msg" class="muted"></p>
   </section>
 
   <section id="denied" class="card hidden">
-    <p style="margin-top:0"><b>This app is private.</b> This account doesn't have access.</p>
+    <p style="margin-top:0"><b>You need an invite.</b> Ask someone who uses the app to share their wants with <b id="denied-email"></b>, then check again.</p>
+    <button id="recheck">Check again</button>
     <button id="signout2" class="soft">Sign out</button>
   </section>
 
   <section id="app" class="hidden">
+    <nav class="tabs" aria-label="Sections">
+      <button data-tab="gifts" aria-pressed="true">Giving</button>
+      <button data-tab="wants" aria-pressed="false">Wants</button>
+    </nav>
+    <div id="tab-wants" class="hidden"></div>
+    <div id="tab-gifts">
     <div class="filters" style="margin-bottom:12px">
       <select id="f-year"></select>
       <select id="f-occasion"></select>
@@ -129,6 +145,7 @@
     <h2>People</h2>
     <div id="people"></div>
     <button id="add-person" class="soft" style="width:100%">+ Add person</button>
+    </div>
   </section>
 </main>
 
@@ -141,15 +158,15 @@
 </div>
 
 <script>
-const SUPABASE_URL = 'https://lvaxrikegqknfkzrvmbr.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_A_Mn1IHTHj8uV_e2ut0LXw_wGg8qfsA';
+const SUPABASE_URL = 'https://bkhhcsmbpnlgsnbzblov.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_JdJa4qMmvvrD96M3fDvbQA_WGQSvzfu';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 if (new URLSearchParams(location.search).get('from') === 'home') document.getElementById('home-link').classList.remove('hidden');
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => n == null || n === '' ? '' : '$' + Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
-const toast = msg => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2200); };
+const toast = msg => { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2200); };
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
 const STATUSES = ['idea','ordered','shipped','delivered','wrapped','done','given'];
@@ -211,12 +228,15 @@ document.addEventListener('keydown', e => {
 $('google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href.split('#')[0] } });
 $('signout').onclick = $('signout2').onclick = () => sb.auth.signOut();
 
-let started = false;
+let started = false, me = null;
+$('recheck').onclick = () => location.reload();
 sb.auth.onAuthStateChange((_e, session) => {
   if (!session) { started = false; show('auth'); return; }
   setTimeout(async () => {
-    const { data: ok } = await sb.rpc('matt_am_i_allowed');
-    if (!ok) return show('denied');
+    me = { id: session.user.id, email: (session.user.email || '').toLowerCase() };
+    const { data: ok, error } = await sb.rpc('gift_join');
+    if (error) return toast(error.message);
+    if (!ok) { $('denied-email').textContent = me.email; return show('denied'); }
     show('app'); if (!started) { started = true; init(); }
   }, 0);
 });
@@ -229,19 +249,38 @@ function show(which) {
 sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); });
 
 // ───────── Data ─────────
-let people = [], gifts = [];
+let people = [], gifts = [], lists = [], wishes = [], shares = [], taken = new Map(), sharedBack = new Map();
 const year = () => +$('f-year').value;
 const occ = () => $('f-occasion').value;
 
 async function load() {
-  const [p, g] = await Promise.all([
+  const [p, g, l, w, sh, tk, back] = await Promise.all([
     sb.from('gift_recipients').select('*').eq('archived', false).order('name'),
     sb.from('gifts').select('*').order('created_at'),
+    sb.from('gift_lists').select('*').order('name'),
+    sb.from('gift_wishes').select('*').order('created_at'),
+    sb.from('gift_list_shares').select('*').order('created_at'),
+    sb.rpc('gift_taken'),
+    sb.rpc('gift_shared_back'),
   ]);
-  if (p.error || g.error) return toast((p.error || g.error).message);
-  people = p.data; gifts = g.data;
-  fillFilters(); render();
+  const bad = [p, g, l, w, sh, tk, back].find(x => x.error);
+  if (bad) return toast(bad.error.message);
+  people = p.data; gifts = g.data; lists = l.data; wishes = w.data; shares = sh.data;
+  taken = new Map(tk.data.map(t => [t.wish_id, t.mine])); sharedBack = new Map(back.data.map(b => [b.list_id, b.shared]));
+  if (!tab) setTab(gifts.length || people.length ? 'gifts' : 'wants');
+  fillFilters(); render(); renderWants();
 }
+// Pick up other people's changes when you come back to the app
+document.addEventListener('visibilitychange', () => { if (!document.hidden && started && !$('sheet-root').innerHTML) load(); });
+
+let tab = null;
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === t));
+  $('tab-gifts').classList.toggle('hidden', t !== 'gifts'); $('tab-wants').classList.toggle('hidden', t !== 'wants');
+  $('fab').textContent = t === 'wants' ? '+ Want' : '+ Gift';
+}
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { setTab(b.dataset.tab); scrollTo(0, 0); });
 
 function fillFilters() {
   const now = new Date().getFullYear();
@@ -279,8 +318,9 @@ function giftRow(g, showPerson) {
       <div class="title">${esc(g.title)}${g.amazonable ? ' <span class="chip tag-amz">Amazonable</span>' : ''}</div>
       ${bits.length ? `<div class="meta">${bits.join(' · ')}</div>` : ''}
       ${g.tracking_status ? `<div class="meta" style="color:var(--blue)">${TRACK_LABEL[g.tracking_status] || esc(g.tracking_status)}${g.tracking_event ? ' — ' + esc(g.tracking_event) : ''} <span class="muted" style="font-size:12px">· ${ago(g.tracking_checked_at)}</span></div>` : ''}
+      ${g.from_wish ? `<div class="meta">${g.wish_id ? '★ From their wants' : 'They took this off their wants'}</div>` : ''}
       <div class="links">
-        ${g.order_url ? `<a href="${esc(safeUrl(g.order_url))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Order ↗</a>` : ''}
+        ${g.order_url ? `<a href="${esc(safeUrl(g.order_url))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${g.status === 'idea' ? 'View' : 'Order'} ↗</a>` : ''}
         ${link ? `<a href="${esc(safeUrl(link))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Track${g.carrier ? ' (' + CARRIERS[g.carrier] + ')' : ''} ↗</a>` : (g.tracking_number ? `<span class="muted">#${esc(g.tracking_number)}</span>` : '')}
       </div>
     </div>
@@ -326,11 +366,13 @@ function render() {
         ${p.notes ? `<div class="muted" style="margin-top:6px">${esc(p.notes)}</div>` : ''}
         <div style="margin-top:6px">${mine.map(g => giftRow(g, false)).join('') || `<p class="muted" style="margin:8px 0 0">Nothing yet for ${occ() === 'all' ? year() : esc(occ())}.</p>`}</div>
         <button class="ghost" data-add-for="${p.id}">+ Add gift for ${esc(p.name)}</button>
+        ${lists.some(l => l.id === p.list_id) ? `<button class="ghost" data-wants-of="${p.list_id}">See wants</button>` : ''}
       </div>`;
     }).join('');
   }
   document.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => giftSheet(gifts.find(g => g.id === el.dataset.edit)));
   document.querySelectorAll('[data-next]').forEach(el => el.onclick = () => statusSheet(gifts.find(g => g.id === el.dataset.next)));
+  document.querySelectorAll('[data-wants-of]').forEach(el => el.onclick = () => { setTab('wants'); $('list-' + el.dataset.wantsOf)?.scrollIntoView({ block: 'start' }); });
   document.querySelectorAll('[data-person]').forEach(el => el.onclick = () => personSheet(people.find(p => p.id === el.dataset.person)));
   document.querySelectorAll('[data-history]').forEach(el => el.onclick = () => historySheet(people.find(p => p.id === el.dataset.history)));
   document.querySelectorAll('[data-add-for]').forEach(el => el.onclick = () => giftSheet(null, el.dataset.addFor));
@@ -448,13 +490,13 @@ function giftSheet(g, recipientId) {
     closeSheet(); toast(`Moved to ${g.year + 1}`); load();
   };
   if (g) $('g-del').onclick = async () => {
-    if (!confirm(`Delete "${g.title}"?`)) return;
+    if (!confirm(g.wish_id ? `Delete "${g.title}"? Someone else will be able to pick it from the wants list.` : `Delete "${g.title}"?`)) return;
     const { error } = await sb.from('gifts').delete().eq('id', g.id);
     if (error) return toast(error.message);
     closeSheet(); load();
   };
 }
-$('fab').onclick = () => giftSheet(null);
+$('fab').onclick = () => tab === 'wants' ? wishSheet(null, myList()) : giftSheet(null);
 
 $('refresh').onclick = async () => {
   $('refresh').disabled = true; $('refresh').textContent = 'Checking…';
@@ -486,6 +528,193 @@ function historySheet(p) {
     if (error) return toast(error.message);
     toast(`Added "${g.title}" for ${year()}`); closeSheet(); load();
   });
+}
+
+// ───────── Wants ─────────
+// The database never tells you what's taken on your own list, so there is nothing here to leak.
+const myList = () => lists.find(l => l.is_self && l.owner_id === me.id);
+const canEdit = l => l.owner_id === me.id || shares.some(s => s.list_id === l.id && s.email === me.email && s.role === 'manage');
+const listTitle = l => l === myList() ? 'My wants' : `${l.name}'s wants`;
+const APP_URL = 'https://mattkrnr.github.io/gift-tracker/';
+
+function wishRow(w, l) {
+  const mine = l === myList(), edit = canEdit(l), state = taken.has(w.id) ? (taken.get(w.id) ? 'mine' : 'taken') : '';
+  const bits = [money(w.price), w.store && esc(w.store), w.notes && esc(w.notes)].filter(Boolean);
+  const side = mine ? '' : state === 'mine' ? `<button class="chip s-mine" data-release="${w.id}">You're getting this ✓</button>`
+    : state === 'taken' ? `<span class="chip s-taken">Taken</span>` : `<button class="soft take" data-take="${w.id}">I'll get this</button>`;
+  return `<div class="gift"><div class="main" ${edit ? `data-wish="${w.id}"` : 'style="cursor:default"'}>
+      <div class="title">${esc(w.title)}${w.amazonable ? ' <span class="chip tag-amz">Amazonable</span>' : ''}</div>
+      ${bits.length ? `<div class="meta">${bits.join(' · ')}</div>` : ''}
+      ${w.url ? `<div class="links"><a href="${esc(safeUrl(w.url))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">View ↗</a></div>` : ''}
+    </div><div class="side">${side}</div></div>`;
+}
+
+function listCard(l) {
+  const edit = canEdit(l), mine = l === myList();
+  let items = wishes.filter(w => w.list_id === l.id);
+  if (!mine) items = [...items].sort((a, b) => (taken.has(a.id) && !taken.get(a.id)) - (taken.has(b.id) && !taken.get(b.id)));
+  const n = shares.filter(s => s.list_id === l.id).length;
+  return `<div class="card" id="list-${l.id}" style="scroll-margin-top:70px">
+    <div class="person-head"><b>${esc(listTitle(l))}</b>
+      ${edit ? `<button class="ghost" data-share="${l.id}">${n ? `Shared with ${n}` : 'Share'}</button>` : `<button class="ghost" data-leave="${l.id}" style="color:var(--muted); font-size:14px">Stop seeing</button>`}</div>
+    ${items.map(w => wishRow(w, l)).join('') || `<p class="muted" style="margin:8px 0">${mine ? 'Add things you\'d like, then share your list.' : 'Nothing here yet.'}</p>`}
+    ${edit ? `<button class="ghost" data-add-wish="${l.id}">+ Add ${mine ? 'something I want' : `something for ${esc(l.name)}`}</button>` : ''}
+    ${sharedBack.get(l.id) === false ? `<button class="soft" data-back="${l.id}" style="width:100%; margin-top:8px">Share my wants with ${esc(l.name)}</button>` : ''}
+  </div>`;
+}
+
+function renderWants() {
+  const mine = myList(); if (!mine) return;
+  const managed = lists.filter(l => l !== mine && canEdit(l)), others = lists.filter(l => l !== mine && !canEdit(l));
+  $('tab-wants').innerHTML = `${listCard(mine)}
+    <p class="muted" style="margin:-4px 4px 0">People you share with can see when something is taken. You won't.</p>
+    <h2>Other people's wants</h2>
+    ${others.map(listCard).join('') || `<div class="card empty"><p class="muted" style="margin:0">When someone shares their wants with <b>${esc(me.email)}</b>, they show up here.</p></div>`}
+    <h2>Lists I manage</h2>
+    ${managed.map(listCard).join('')}
+    <button id="add-list" class="soft" style="width:100%">+ Add a list for a child</button>`;
+  const on = (attr, fn) => $('tab-wants').querySelectorAll(`[data-${attr}]`).forEach(el => el.onclick = () => fn(el.getAttribute('data-' + attr)));
+  const wish = id => wishes.find(w => w.id === id), list = id => lists.find(l => l.id === id);
+  on('wish', id => wishSheet(wish(id), list(wish(id).list_id)));
+  on('add-wish', id => wishSheet(null, list(id)));
+  on('share', id => shareSheet(list(id)));
+  on('take', id => takeSheet(wish(id)));
+  on('release', async id => {
+    const g = gifts.find(x => x.wish_id === id);
+    if (!g || !confirm(`Not getting "${g.title}" anymore? It comes off your gifts, and someone else can pick it.`)) return;
+    const { error } = await sb.from('gifts').delete().eq('id', g.id);
+    if (error) return toast(error.message);
+    load();
+  });
+  on('back', async id => {
+    const { error } = await sb.rpc('gift_share_back', { p_list: id });
+    if (error) return toast(error.message);
+    toast(`${list(id).name} can see your wants now`); load();
+  });
+  on('leave', async id => {
+    if (!confirm(`Stop seeing ${list(id).name}'s wants? They'd have to share it with you again.`)) return;
+    const { error } = await sb.from('gift_list_shares').delete().eq('list_id', id).eq('email', me.email);
+    if (error) return toast(error.message);
+    load();
+  });
+  $('add-list').onclick = () => {
+    openSheet(`<h3>Add a list for a child</h3><p class="muted" style="margin:0">For someone who can't keep their own. You'll see what's taken on it, so you don't double up.</p>
+      <label>Name</label><input id="l-name" placeholder="Nora">
+      <div class="row" style="margin-top:14px"><span></span><button class="ghost" id="l-cancel" style="flex:0 0 auto">Cancel</button><button id="l-save" style="flex:0 0 auto">Add</button></div>`);
+    $('l-name').focus(); $('l-cancel').onclick = closeSheet;
+    $('l-save').onclick = async () => {
+      const name = $('l-name').value.trim(); if (!name) return toast('Add a name');
+      const { error } = await sb.from('gift_lists').insert({ name });
+      if (error) return toast(error.message);
+      closeSheet(); load();
+    };
+  };
+}
+
+function wishSheet(w, l) {
+  if (!l) return;
+  openSheet(`<h3>${w ? 'Edit' : l === myList() ? 'Something I want' : `Something for ${esc(l.name)}`}</h3>
+    <label>What is it?</label><input id="w-title" maxlength="200" value="${esc(w?.title)}">
+    <label>Link (optional)</label><input id="w-url" type="url" value="${esc(w?.url)}" placeholder="Paste a link to the exact one">
+    <label class="check"><input id="w-amazon" type="checkbox" ${w?.amazonable ? 'checked' : ''}>Amazonable (quick to order)</label>
+    <div class="row">
+      <div><label>About how much?</label><input id="w-price" type="number" inputmode="decimal" step="0.01" value="${esc(w?.price)}"></div>
+      <div><label>Store</label><input id="w-store" value="${esc(w?.store)}"></div>
+    </div>
+    <label>Notes (size, color…)</label><textarea id="w-notes">${esc(w?.notes)}</textarea>
+    <div class="row" style="margin-top:14px">
+      ${w ? '<button class="ghost" id="w-del" style="flex:0 0 auto">Remove</button>' : ''}
+      <span></span><button class="ghost" id="w-cancel" style="flex:0 0 auto">Cancel</button><button id="w-save" style="flex:0 0 auto">Save</button>
+    </div>`);
+  $('w-cancel').onclick = closeSheet; if (!w) $('w-title').focus();
+  $('w-url').oninput = () => { if (/amazon\.|amzn\.|a\.co\//i.test($('w-url').value)) $('w-amazon').checked = true; };
+  $('w-save').onclick = async () => {
+    const v = id => $(id).value.trim();
+    const row = { title: v('w-title'), url: v('w-url') || null, price: v('w-price') === '' ? null : +v('w-price'), store: v('w-store') || null, notes: v('w-notes') || null, amazonable: $('w-amazon').checked };
+    if (!row.title) return toast('Add what it is');
+    $('w-save').disabled = true;
+    const { error } = w ? await sb.from('gift_wishes').update(row).eq('id', w.id) : await sb.from('gift_wishes').insert({ ...row, list_id: l.id });
+    if (error) { $('w-save').disabled = false; return toast(error.message); }
+    closeSheet(); toast('Saved'); load();
+  };
+  if (w) $('w-del').onclick = async () => {
+    if (!confirm(`Remove "${w.title}" from the list?`)) return;
+    const { error } = await sb.from('gift_wishes').delete().eq('id', w.id);
+    if (error) return toast(error.message);
+    closeSheet(); load();
+  };
+}
+
+function takeSheet(w) {
+  const l = lists.find(x => x.id === w.list_id);
+  const match = people.find(p => p.list_id === l.id) || people.find(p => p.name.trim().toLowerCase() === l.name.trim().toLowerCase());
+  const o = occ() !== 'all' ? occ() : 'Christmas';
+  openSheet(`<h3>Get "${esc(w.title)}" for ${esc(l.name)}</h3>
+    <p class="muted" style="margin:0">It goes on your gifts, and everyone else sees it as taken. ${l.is_self ? `${esc(l.name)} won't see any change.` : ''}</p>
+    <label>Who is ${esc(l.name)} on your gifts?</label><select id="t-person">
+      ${people.map(p => `<option value="${p.id}" ${p === match ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+      <option value="" ${match ? '' : 'selected'}>Add ${esc(l.name)} as a new person</option></select>
+    <div class="row">
+      <div><label>Occasion</label><select id="t-occ">${OCCASIONS.map(v => `<option ${v === o ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div><label>Year</label><input id="t-year" type="number" value="${year()}"></div>
+    </div>
+    <div class="row" style="margin-top:14px"><span></span><button class="ghost" id="t-cancel" style="flex:0 0 auto">Cancel</button><button id="t-save" style="flex:0 0 auto">I'll get this</button></div>`);
+  $('t-cancel').onclick = closeSheet;
+  $('t-save').onclick = async () => {
+    $('t-save').disabled = true;
+    const { error } = await sb.rpc('gift_claim', { p_wish: w.id, p_recipient: $('t-person').value || null, p_new_name: l.name, p_occasion: $('t-occ').value, p_year: +$('t-year').value || year() });
+    closeSheet(); toast(error ? error.message : `Added to your gifts for ${l.name}`); load();
+  };
+}
+
+function shareSheet(l) {
+  const mine = l === myList(), owner = l.owner_id === me.id, on = shares.filter(s => s.list_id === l.id);
+  const known = [...new Set(shares.map(s => s.email))].filter(e => e !== me.email && !on.some(s => s.email === e));
+  openSheet(`<h3>Share ${mine ? 'my wants' : esc(listTitle(l))}</h3>
+    <p class="muted" style="margin:0">Only these people can see this list. ${mine ? 'They can see what\'s taken, but not by whom, and you won\'t see either.' : ''}</p>
+    ${owner ? `<label>${mine ? 'Your name, as others see it' : 'Name on this list'}</label><div class="row"><input id="s-name" maxlength="60" value="${esc(l.name)}"><button id="s-rename" class="soft" style="flex:0 0 auto">Save</button></div>` : ''}
+    <label>Their Google email</label>
+    <div class="row"><input id="s-email" type="email" autocapitalize="off" list="s-known" placeholder="name@gmail.com"><datalist id="s-known">${known.map(e => `<option value="${esc(e)}">`).join('')}</datalist>
+      <button id="s-add" style="flex:0 0 auto">Add</button></div>
+    ${!mine && owner ? '<label class="check"><input id="s-manage" type="checkbox">They can also edit this list (like the other parent)</label>' : ''}
+    <div style="margin-top:12px">${on.map(s => `<div class="share-row"><span>${esc(s.email)}${s.role === 'manage' ? ' <span class="muted">can edit</span>' : ''}</span><button class="ghost" data-unshare="${esc(s.email)}" aria-label="Stop sharing with ${esc(s.email)}">Remove</button></div>`).join('') || '<p class="muted">Not shared with anyone yet.</p>'}</div>
+    ${on.length ? '<button id="s-msg" class="soft" style="width:100%; margin-top:8px">Send them the link</button><p class="muted" style="margin:6px 0 0">The app doesn\'t email anyone, so text them the link yourself.</p>' : ''}
+    <div class="row" style="margin-top:14px">${owner && !mine ? '<button class="ghost" id="s-del" style="flex:0 0 auto">Delete list</button>' : ''}<span></span><button class="ghost" id="s-close" style="flex:0 0 auto">Close</button></div>`);
+  const again = async () => { await load(); const x = lists.find(y => y.id === l.id); x && canEdit(x) ? shareSheet(x) : closeSheet(); };
+  $('s-close').onclick = closeSheet;
+  if (owner) $('s-rename').onclick = async () => {
+    const name = $('s-name').value.trim(); if (!name) return toast('Add a name');
+    const { error } = await sb.from('gift_lists').update({ name }).eq('id', l.id);
+    if (error) return toast(error.message);
+    toast('Saved'); again();
+  };
+  $('s-add').onclick = async () => {
+    const email = $('s-email').value.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Enter their email');
+    if (email === me.email) return toast("That's your own email");
+    if (on.some(s => s.email === email)) return toast('Already shared with them');
+    const { error } = await sb.from('gift_list_shares').insert({ list_id: l.id, email, role: $('s-manage')?.checked ? 'manage' : 'view' });
+    if (error) return toast(error.message);
+    toast(`Shared with ${email}`); again();
+  };
+  $('s-email').onkeydown = e => { if (e.key === 'Enter') $('s-add').click(); };
+  document.querySelectorAll('[data-unshare]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Stop sharing with ${b.dataset.unshare}?`)) return;
+    const { error } = await sb.from('gift_list_shares').delete().eq('list_id', l.id).eq('email', b.dataset.unshare);
+    if (error) return toast(error.message);
+    again();
+  });
+  if ($('s-msg')) $('s-msg').onclick = async () => {
+    const text = `Here's ${mine ? 'my gift wish list' : `${l.name}'s gift wish list`}. Sign in with the Google account I added and you can add your own too: ${APP_URL}`;
+    try { if (navigator.share) return await navigator.share({ text }); await navigator.clipboard.writeText(text); toast('Message copied'); }
+    catch (e) { if (e.name !== 'AbortError') prompt('Copy this message:', text); }
+  };
+  if ($('s-del')) $('s-del').onclick = async () => {
+    if (!confirm(`Delete ${listTitle(l)} for everyone? Gifts people already added to their own lists stay there.`)) return;
+    const { error } = await sb.from('gift_lists').delete().eq('id', l.id);
+    if (error) return toast(error.message);
+    closeSheet(); load();
+  };
 }
 
 function init() { load(); }
