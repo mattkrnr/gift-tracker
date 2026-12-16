@@ -40,9 +40,10 @@
   button.stat { color:var(--ink); }
   button.stat[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); }
   button.stat[aria-pressed="true"] span { color:var(--accent); font-weight:600; }
-  .pick { display:flex; align-items:center; gap:12px; width:100%; text-align:left; background:var(--card); color:var(--ink); border:1px solid var(--line); margin-top:8px; padding:11px 14px; }
-  .pick[aria-current="true"] { border-color:var(--accent); }
-  .pick .chip { flex:0 0 84px; text-align:center; cursor:inherit; }
+  /* The real dropdown sits invisibly over the chip; 16px stops iPhones zooming in */
+  .status { position:relative; padding:5px 10px; }
+  .status select { position:absolute; inset:-6px; width:calc(100% + 12px); height:calc(100% + 12px); opacity:0; font-size:16px; padding:0; cursor:pointer; }
+  .status:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
   .stat b { display:block; font-size:20px; }
   .stat span { font-size:12px; color:var(--muted); }
   .spend { margin-top:10px; font-size:14px; color:var(--muted); }
@@ -171,8 +172,7 @@ const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch {
 
 const STATUSES = ['idea','ordered','shipped','delivered','wrapped','done','given'];
 const STATUS_LABEL = { idea:'Idea', ordered:'Ordered', shipped:'Shipped', delivered:'Have it', wrapped:'Wrapped', done:'Done', given:'Given' };
-const STATUS_HELP = { idea:'Not bought or made yet', ordered:'Bought, waiting on it', shipped:'On its way', delivered:'Arrived, picked up in a store, or printed',
-  wrapped:'Wrapped and ready', done:'Nothing left to do', given:'They have it' };
+const STATUS_HELP = { delivered:'arrived, bought, or printed', done:'nothing left to do' };
 // The tiles at the top: each is a count and a filter
 const GROUPS = { todo:['idea'], ordered:['ordered','shipped'], have:['delivered'], done:['wrapped','done','given'] };
 const OCCASIONS = ['Christmas','Boxing Day','Birthday','Anniversary','Other'];
@@ -324,7 +324,7 @@ function giftRow(g, showPerson) {
         ${link ? `<a href="${esc(safeUrl(link))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Track${g.carrier ? ' (' + CARRIERS[g.carrier] + ')' : ''} ↗</a>` : (g.tracking_number ? `<span class="muted">#${esc(g.tracking_number)}</span>` : '')}
       </div>
     </div>
-    <button class="chip s-${g.status}" data-next="${g.id}" title="Change status">${STATUS_LABEL[g.status]}</button>
+    <span class="chip status s-${g.status}">${STATUS_LABEL[g.status]} <span aria-hidden="true">▾</span><select data-status-of="${g.id}" aria-label="Status of ${esc(g.title)}">${STATUSES.map(s => `<option value="${s}" ${s === g.status ? 'selected' : ''}>${STATUS_LABEL[s]}${STATUS_HELP[s] ? ` (${STATUS_HELP[s]})` : ''}</option>`).join('')}</select></span>
   </div>`;
 }
 
@@ -371,23 +371,20 @@ function render() {
     }).join('');
   }
   document.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => giftSheet(gifts.find(g => g.id === el.dataset.edit)));
-  document.querySelectorAll('[data-next]').forEach(el => el.onclick = () => statusSheet(gifts.find(g => g.id === el.dataset.next)));
+  document.querySelectorAll('[data-status-of]').forEach(el => el.onchange = () => setStatus(gifts.find(g => g.id === el.dataset.statusOf), el.value));
   document.querySelectorAll('[data-wants-of]').forEach(el => el.onclick = () => { setTab('wants'); $('list-' + el.dataset.wantsOf)?.scrollIntoView({ block: 'start' }); });
   document.querySelectorAll('[data-person]').forEach(el => el.onclick = () => personSheet(people.find(p => p.id === el.dataset.person)));
   document.querySelectorAll('[data-history]').forEach(el => el.onclick = () => historySheet(people.find(p => p.id === el.dataset.history)));
   document.querySelectorAll('[data-add-for]').forEach(el => el.onclick = () => giftSheet(null, el.dataset.addFor));
 }
 
-function statusSheet(g) {
-  openSheet(`<h3>${esc(g.title)}</h3><p class="muted" style="margin:0">Where is this one at?</p>
-    ${STATUSES.map(s => `<button class="pick" data-status="${s}" aria-current="${s === g.status}"><span class="chip s-${s}">${STATUS_LABEL[s]}</span><span class="muted">${STATUS_HELP[s]}</span></button>`).join('')}`);
-  document.querySelectorAll('[data-status]').forEach(b => b.onclick = async () => {
-    const next = b.dataset.status;
-    if (next === g.status) return closeSheet();
-    const { error } = await sb.from('gifts').update({ status: next }).eq('id', g.id);
-    if (error) return toast(error.message);
-    g.status = next; closeSheet(); render(); toast(`${g.title}: ${STATUS_LABEL[next]}`);
-  });
+// Saves as soon as a status is picked on the row; puts the old one back if saving fails
+async function setStatus(g, next) {
+  const before = g.status;
+  g.status = next; render();
+  const { error } = await sb.from('gifts').update({ status: next }).eq('id', g.id);
+  if (error) { g.status = before; render(); return toast(error.message); }
+  toast(`${g.title}: ${STATUS_LABEL[next]}`);
 }
 
 // ───────── Sheets ─────────

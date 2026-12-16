@@ -7,7 +7,7 @@ Track gifts you're giving, and share what you'd like so family and friends can p
 
 ## Giving (private to each person)
 - People with optional budgets and notes; gifts by year and occasion, with price, store, order link and tracking.
-- Tap a gift's status to pick: Idea, Ordered, Shipped, Have it (stored as `delivered`: arrived, bought in a store, or printed), Wrapped, Done, Given.
+- Change a gift's status from the dropdown on its row (saves right away); tap the gift for everything else. Statuses: Idea, Ordered, Shipped, Have it (stored as `delivered`: arrived, bought in a store, or printed), Wrapped, Done, Given.
 - Filters combine: the tiles (not ordered / ordered / have it / done), person, occasion, year, Amazonable.
 - History per person, "Use again", and "Save for next year".
 
